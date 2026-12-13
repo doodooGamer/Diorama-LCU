@@ -9,6 +9,7 @@ namespace Diorama.Core.IO
     public static class FileProvider
     {
         private static IFileProvider provider;
+        public static bool IsInitialized => provider != null;
         public static FileProviderState State { get; private set; }
 
         public static void InitializeArchives(string location)

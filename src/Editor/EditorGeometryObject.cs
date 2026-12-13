@@ -1,4 +1,4 @@
-﻿using Diorama.Core.Filetypes.GSC.Components;
+using Diorama.Core.Filetypes.GSC.Components;
 using Diorama.Editor.Material;
 using Diorama.Rendering;
 using Diorama.Rendering.Shaders;
@@ -18,7 +18,7 @@ namespace Diorama.Editor
 {
     public class EditorGeometryObject : IHierarchySelectable, INotifyPropertyChanged, IRenderable
     {
-        public string Name => "Geometry Object";
+        public string Name { get; set; } = "Geometry Object";
         public IEnumerable<IHierarchySelectable> Children => Enumerable.Empty<IHierarchySelectable>();
 
         public EditorClipObject Parent { get; set; }

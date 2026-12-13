@@ -1,4 +1,4 @@
-﻿
+﻿﻿
 using BrickVault.Types;
 using Diorama.Core;
 using Diorama.Core.Filetypes.GSC;
@@ -83,26 +83,88 @@ namespace Diorama.Editor
             }
 
             var textures = new List<RenderTexture>();
-            bool needsSharedTextures = false;
+            var texStrings = scene.Metadata?.MetaStrings;
 
             try
             {
-                //var nxg_textures = NxgTextures.Read(Path.ChangeExtension(filePath, "nxg_textures"));
-                if (nxg_textures != null)
+                if (nxg_textures?.TextureSet?.Textures != null)
                 {
                     for (int i = 0; i < nxg_textures.TextureSet.Textures.Length; i++)
                     {
                         var texture = nxg_textures.TextureSet.Textures[i];
-                        if (texture.Data == null && nxg_textures.TextureSet.Version == 1)
-                            needsSharedTextures = true;
-                        //if (nxg_textures.TextureSet.Version == 1 && texture.Data == null)
-                        //{
-                        //    texture.Header.Path = texStrings[i].Value;
-                        //    NxgTextures.LoadExternalTexture(texture);
-                        //}
+                        bool loadedExternal = texture.Data != null && texture.Data.Length > 0;
 
-                        textures.Add(RenderTexture.FromNuTexture(texture));
+                        // LEGO City Undercover stores its texture pages as separate
+                        // .TEX resources referenced by ResourceId. In this GHG, ResourceId
+                        // is a 1-based index into ResourceHeader.References:
+                        //   1 -> project_kestrel_tpage_dx11.tex (diffuse page)
+                        //   2 -> project_kestrel_tpage_nrm_dx11.tex (normal page)
+                        //
+                        // Keep Header.Path empty for these entries. Their ResourceId is
+                        // the original external-resource link; setting Path would make the
+                        // version-1 texture writer treat the page as an embedded .nut image.
+                        if (!loadedExternal &&
+                            nxg_textures.TextureSet.Version == 1 &&
+                            texture.Header != null &&
+                            texture.Header.ResourceId > 0 &&
+                            TryResolveTPageResourcePath(scene, texture.Header.ResourceId, out string tpagePath))
+                        {
+                            loadedExternal = TryLoadExternalTexture(texture, tpagePath, i, problems);
+                            if (loadedExternal)
+                            {
+                                Console.WriteLine(
+                                    $"Loaded LCU TPage slot {i} (resource id {texture.Header.ResourceId}): {tpagePath}");
+                            }
+                        }
+
+                        // Ordinary LCU images (wheel, decal, normal, occlusion, etc.) are
+                        // separate .nut resources named by the GHG metadata string table.
+                        // Preserve the existing loading path for those entries and for
+                        // other games that use this format.
+                        if (!loadedExternal && texture.Data == null &&
+                            nxg_textures.TextureSet.Version == 1 &&
+                            texStrings != null && i < texStrings.Count)
+                        {
+                            string externalPath = texStrings[i]?.Value ?? string.Empty;
+                            if (!string.IsNullOrWhiteSpace(externalPath) &&
+                                !string.Equals(
+                                    externalPath,
+                                    NuTexGenHdr.DefaultName,
+                                    StringComparison.OrdinalIgnoreCase))
+                            {
+                                texture.Header.Path = externalPath;
+                                loadedExternal = TryLoadExternalTexture(texture, externalPath, i, problems);
+                            }
+                            else if (texture.Header.ResourceId <= 0)
+                            {
+                                problems.Add($"Texture slot {i} has no external resource path in the GHG metadata.");
+                            }
+                        }
+
+                        // Build the OpenGL texture only after the external DDS payload has
+                        // been loaded; otherwise FromNuTexture creates a white placeholder.
+                        // The material's existing texture indices (e.g. TPage_LEGO_Hard
+                        // diffuse=7 and normal=8) then resolve through the normal renderer.
+                        RenderTexture renderTexture = RenderTexture.FromNuTexture(texture);
+
+                        // In LCU's legacy TextureSet version 1, NuTexGenHdr.Name is not
+                        // serialized. FromNuTexture therefore sees only the default
+                        // "UnnamedImage" value. Preserve the GHG metadata string when it
+                        // is valid, and fall back to the serialized legacy Path (or the
+                        // resource-reference path for external TPage slots). Otherwise
+                        // ConvertMetadata would rewrite every texture name as UnnamedImage.
+                        if (nxg_textures.TextureSet.Version == 1)
+                        {
+                            renderTexture.GscName = ResolveLegacyTextureGscName(
+                                scene,
+                                texture,
+                                texStrings,
+                                i);
+                        }
+
+                        textures.Add(renderTexture);
                     }
+
                     editorScene.OriginalTextures = nxg_textures;
                 }
             }
@@ -110,40 +172,6 @@ namespace Diorama.Editor
             {
                 Console.WriteLine("No texture sheet found for scene, using blank textures");
             }
-
-            var texStrings = scene.Metadata.MetaStrings;
-
-            //if (nxg_textures.TextureSet.Version == 1)
-            //{
-            //    try
-            //    {
-            //        var legoCityShared = FileProvider.GetFile(@"levels\lego_city\lego_city\lego_city_shared_textures_dx11.nxg_textures");
-            //        if (legoCityShared != null)
-            //        {
-            //            var legoCityTextures = NxgTextures.Read(legoCityShared);
-            //            for (int i = 0; i < nxg_textures.TextureSet.Textures.Length; i++)
-            //            {
-            //                var texture = nxg_textures.TextureSet.Textures[i];
-            //                if (texture.Data == null)
-            //                {
-            //                    foreach (var legoCityTex in legoCityTextures.TextureSet.Textures)
-            //                    {
-            //                        if (legoCityTex.Header.Path == texStrings[i].Value)
-            //                        {
-            //                            nxg_textures.TextureSet.Textures[i] = legoCityTex;
-            //                            textures[i] = RenderTexture.FromNuTexture(legoCityTex);
-            //                            break;
-            //                        }
-            //                    }
-            //                }
-            //            }
-            //        }
-            //    }
-            //    catch (Exception ex)
-            //    {
-            //        Console.WriteLine($"Could not load shared textures: {ex.Message}");
-            //    }
-            //}
 
             var cubemap_tex = new List<RenderTexture>();
 
@@ -178,25 +206,43 @@ namespace Diorama.Editor
 
                     if (!loaded.ContainsKey(embed.SourceGsc))
                     {
-                        string referencedPath = embed.SourceGsc.Replace("nxg", "dx11"); // dx11 files will reference nxg replacement scenes
-                    
-                        using RawFile gsceneFile = FileProvider.GetFile(referencedPath);
-                        string texturesFilePath = Path.ChangeExtension(referencedPath, "nxg_textures");
-                        GScene childScene = GScene.Parse(gsceneFile);
-                    
-                        using RawFile texturesFile = FileProvider.GetFile(texturesFilePath);
-                        NxgTextures childTextures = NxgTextures.Read(texturesFile);
-                    
-                        string cubemapsFilePath = texturesFilePath.Replace("_dx11.nxg_textures", "_cubemaps_dx11.nxg_textures");
-                        using RawFile cubemapTexturesFile = FileProvider.GetFile(cubemapsFilePath);
-                        NxgTextures childCubemaps = null;
-                        if (cubemapTexturesFile != null)
-                            childCubemaps = NxgTextures.Read(cubemapTexturesFile);
+                        string referencedPath = embed.SourceGsc.Replace("nxg", "dx11"); // dx11 files reference nxg replacement scenes
 
-                        EditorScene loadedScene = GSceneConverter.FromGScene(childScene, childTextures, childCubemaps, out List<string> childProblems);
-                        if (childProblems.Count == 0)
+                        try
                         {
-                            loaded.Add(embed.SourceGsc, loadedScene);
+                            using RawFile gsceneFile = FileProvider.GetFile(referencedPath);
+                            if (gsceneFile == null)
+                            {
+                                problems.Add($"Referenced material scene was not found: {referencedPath}. Its replacement material will be skipped.");
+                                continue;
+                            }
+
+                            string texturesFilePath = Path.ChangeExtension(referencedPath, "nxg_textures");
+                            GScene childScene = GScene.Parse(gsceneFile);
+
+                            using RawFile texturesFile = FileProvider.GetFile(texturesFilePath);
+                            NxgTextures childTextures = NxgTextures.Read(texturesFile);
+
+                            string cubemapsFilePath = texturesFilePath.Replace(
+                                "_dx11.nxg_textures",
+                                "_cubemaps_dx11.nxg_textures",
+                                StringComparison.OrdinalIgnoreCase);
+                            using RawFile cubemapTexturesFile = FileProvider.GetFile(cubemapsFilePath);
+                            NxgTextures childCubemaps = NxgTextures.Read(cubemapTexturesFile);
+
+                            EditorScene loadedScene = GSceneConverter.FromGScene(childScene, childTextures, childCubemaps, out List<string> childProblems);
+                            if (childProblems.Count == 0)
+                            {
+                                loaded.Add(embed.SourceGsc, loadedScene);
+                            }
+                            else
+                            {
+                                problems.AddRange(childProblems);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            problems.Add($"Could not load referenced material scene '{referencedPath}': {ex.Message}");
                         }
                     }
                 }
@@ -215,13 +261,17 @@ namespace Diorama.Editor
                 {
                     var materialReplacement = toReplace[(uint)i];
 
-                    var childScene = loaded[materialReplacement.SourceGsc];
-
-                    foreach (var mat in childScene.Materials)
+                    // Missing shared material scenes should not prevent the main GHG
+                    // from opening. Keep the material embedded in this scene instead.
+                    if (loaded.TryGetValue(materialReplacement.SourceGsc, out var childScene))
                     {
-                        if (mat.Name == materialReplacement.MaterialName)
+                        foreach (var mat in childScene.Materials)
                         {
-                            material.OverridingReference = mat;
+                            if (mat.Name == materialReplacement.MaterialName)
+                            {
+                                material.OverridingReference = mat;
+                                break;
+                            }
                         }
                     }
                 }
@@ -320,6 +370,7 @@ namespace Diorama.Editor
                 foreach (var displayClip in display.ClipObjects)
                 {
                     EditorClipObject clip = new EditorClipObject();
+                    clip.Original = displayClip;
                     foreach (var el in displayClip.Elements)
                     {
                         if (!geometry.ContainsKey(el.OldGeometryIndex)) continue;
@@ -339,6 +390,7 @@ namespace Diorama.Editor
                 foreach (var displayClip in display.ClipObjects)
                 {
                     EditorClipObject clip = new EditorClipObject();
+                    clip.Original = displayClip;
                     foreach (var el in displayClip.Elements)
                     {
                         NuTransformMtx local = display.TransformMtxs[el.TransformIndex];
@@ -552,7 +604,7 @@ namespace Diorama.Editor
                     problems.Add("    Ensure you save both the scene and the textures file so they stay synchronised!");
                 }
                 else
-                { 
+                {
                     var metaStrings = scene.Metadata.MetaStrings;
                     for (int i = 0; i < metaStrings.Count; i++)
                     {
@@ -598,7 +650,7 @@ namespace Diorama.Editor
 
             EditorScene editorScene = FromGScene(scene, textures, cubemap_textures, out problems);
 
-            return editorScene;   
+            return editorScene;
         }
 
         private static bool ConvertToBool(byte val)
@@ -608,6 +660,147 @@ namespace Diorama.Editor
             if (val == 0)
                 return false;
             throw new Exception("Invalid variable contents!");
+        }
+
+        private static string ResolveLegacyTextureGscName(
+            GScene scene,
+            NuTexture texture,
+            List<NuDynamicString>? texStrings,
+            int textureIndex)
+        {
+            string metadataName = texStrings != null && textureIndex < texStrings.Count
+                ? texStrings[textureIndex]?.Value ?? string.Empty
+                : string.Empty;
+
+            if (!string.IsNullOrWhiteSpace(metadataName) &&
+                !string.Equals(
+                    metadataName,
+                    NuTexGenHdr.DefaultName,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return metadataName;
+            }
+
+            if (!string.IsNullOrWhiteSpace(texture.Header?.Path))
+                return texture.Header.Path;
+
+            // TPage slots intentionally have an empty Header.Path and use a
+            // 1-based ResourceId into the GHG resource-reference table. Keep a
+            // stable metadata name for those entries if an older Diorama save
+            // has already replaced their original MetaString with UnnamedImage.
+            if (texture.Header != null &&
+                texture.Header.ResourceId > 0 &&
+                TryResolveTPageResourcePath(scene, texture.Header.ResourceId, out string tpagePath))
+            {
+                string tpageName = Path.GetFileNameWithoutExtension(tpagePath)
+                    .Replace("_dx11", string.Empty, StringComparison.OrdinalIgnoreCase);
+                return $"Project_Kestrel/Kestrel_Data/LEGOTpage/{tpageName}.nut";
+            }
+
+            // An empty value is intentional for an unassigned texture slot. The
+            // texture editor will assign a unique .nut Path/GscName when a DDS is
+            // imported; do not write the default "UnnamedImage" placeholder.
+            return string.Empty;
+        }
+
+        private static bool TryResolveTPageResourcePath(
+            GScene scene,
+            short resourceId,
+            out string resourcePath)
+        {
+            resourcePath = string.Empty;
+
+            if (resourceId <= 0 ||
+                scene?.ResourceHeader?.References == null ||
+                scene.ResourceHeader.FileTree == null)
+            {
+                return false;
+            }
+
+            // The LCU NXG texture header stores these resource identifiers as
+            // 1-based indices into the GHG resource-reference vector.
+            int referenceIndex = resourceId - 1;
+            if (referenceIndex < 0 ||
+                referenceIndex >= scene.ResourceHeader.References.Count)
+            {
+                return false;
+            }
+
+            var reference = scene.ResourceHeader.References[referenceIndex];
+
+            // TPage dependencies are resource type 5 (.tex). Do not reinterpret
+            // unrelated non-zero ResourceIds used by other formats.
+            if (reference.Type != 5)
+                return false;
+
+            Dictionary<int, string> indexedFiles = scene.ResourceHeader.FileTree.GetIndexedFiles();
+            if (!indexedFiles.TryGetValue(unchecked((int)reference.Hash), out resourcePath))
+                return false;
+
+            if (!Path.GetExtension(resourcePath).Equals(".tex", StringComparison.OrdinalIgnoreCase))
+            {
+                resourcePath = string.Empty;
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool TryLoadExternalTexture(
+            NuTexture texture,
+            string resourcePath,
+            int textureIndex,
+            List<string> problems)
+        {
+            // A loose GHG can be opened without configuring a game archive/extracted-file
+            // provider. In that case external LCU .tex resources cannot be resolved, but
+            // the scene itself should still open with placeholder textures.
+            if (!FileProvider.IsInitialized)
+            {
+                problems.Add(
+                    $"Texture slot {textureIndex}: skipped external resource '{resourcePath}' because no game File Provider is configured. " +
+                    "Configure the game archive or extracted-resource location in Settings to load external textures.");
+                return false;
+            }
+
+            try
+            {
+                using RawFile externalFile = FileProvider.GetFile(resourcePath);
+                if (externalFile == null)
+                {
+                    problems.Add($"Texture slot {textureIndex}: external resource was not found: {resourcePath}");
+                    return false;
+                }
+
+                if (externalFile.fileStream.Length < 4)
+                {
+                    problems.Add($"Texture slot {textureIndex}: external resource is too small to be a DDS file: {resourcePath}");
+                    return false;
+                }
+
+                string signature = externalFile.ReadString(4);
+                externalFile.Seek(0, SeekOrigin.Begin);
+                if (signature != "DDS ")
+                {
+                    problems.Add($"Texture slot {textureIndex}: resource '{resourcePath}' does not have a DDS header (found '{signature}').");
+                    return false;
+                }
+
+                texture.Calculate(externalFile);
+                if (texture.Data == null || texture.Data.Length == 0)
+                {
+                    problems.Add($"Texture slot {textureIndex}: DDS resource contained no image data: {resourcePath}");
+                    return false;
+                }
+
+                Console.WriteLine($"Loaded external LCU texture [{textureIndex}]: {resourcePath}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                problems.Add($"Texture slot {textureIndex}: failed to load '{resourcePath}': {ex.Message}");
+                return false;
+            }
         }
 
         static RenderTexture ResolveTexture(List<RenderTexture> textures, int index)
@@ -626,7 +819,7 @@ namespace Diorama.Editor
             foreach (var reference in scene.ResourceHeader.References)
             {
                 EditorResourceReference editorRef = new EditorResourceReference();
-                
+
                 if (!files.TryGetValue((int)reference.Hash, out string path))
                 {
                     throw new Exception("File not found in resource header!");
@@ -640,7 +833,7 @@ namespace Diorama.Editor
                 {
                     editorRef.Checksum = reference.Checksum.Checksum;
                 }
-                
+
                 metadata.Resources.Add(editorRef);
             }
 
@@ -675,15 +868,77 @@ namespace Diorama.Editor
         private const string defaultString = "default_string";
         public static void CreateNameTable(EditorScene scene)
         {
-            NuAlignedBuffer nameTable = new NuAlignedBuffer();
-            nameTable.SetPadding(1);
-            nameTable.AddString(defaultString);
+            // Some GHG versions (including the LEGO City Undercover files) store
+            // character-layer names as offsets into the original LBTN name buffer.
+            // Rebuilding the table from only SpecialObjects invalidates those offsets
+            // and can make a saved scene crash when it is opened again.
+            NuAlignedBuffer nameTable = scene.OriginalScene.NameTable.Names;
+            if (nameTable == null)
+            {
+                nameTable = new NuAlignedBuffer();
+                nameTable.SetPadding(1);
+                nameTable.AddString(defaultString);
+                nameTable.Finalise();
+                scene.OriginalScene.NameTable.Names = nameTable;
+            }
+
+            List<byte> buffer = new List<byte>(nameTable.Buffer ?? Array.Empty<byte>());
+
             foreach (EditorSpecialObject specialObject in scene.SpecialObjects)
             {
-                specialObject.Original.NameIndex = (uint)nameTable.AddString(specialObject.Name);
+                string objectName = specialObject.Name ?? string.Empty;
+                uint oldIndex = specialObject.Original.NameIndex;
+
+                // Keep the original index whenever the name has not changed.
+                if (oldIndex < buffer.Count && ReadName(buffer, (int)oldIndex) == objectName)
+                    continue;
+
+                // Reuse an existing entry when this name is already in the table.
+                int existingIndex = FindNameIndex(buffer, objectName);
+                if (existingIndex >= 0)
+                {
+                    specialObject.Original.NameIndex = (uint)existingIndex;
+                    continue;
+                }
+
+                // Append instead of rebuilding: all pre-existing offsets stay valid.
+                if (buffer.Count > 0 && buffer[buffer.Count - 1] != 0)
+                    buffer.Add(0);
+
+                specialObject.Original.NameIndex = (uint)buffer.Count;
+                buffer.AddRange(Encoding.UTF8.GetBytes(objectName));
+                buffer.Add(0);
             }
-            nameTable.Finalise();
-            scene.OriginalScene.NameTable.Names = nameTable;
+
+            nameTable.Buffer = buffer.ToArray();
+        }
+
+        private static string ReadName(List<byte> buffer, int offset)
+        {
+            int end = offset;
+            while (end < buffer.Count && buffer[end] != 0)
+                end++;
+
+            return Encoding.UTF8.GetString(buffer.Skip(offset).Take(end - offset).ToArray());
+        }
+
+        private static int FindNameIndex(List<byte> buffer, string value)
+        {
+            int start = 0;
+            while (start < buffer.Count)
+            {
+                int end = buffer.IndexOf(0, start);
+                if (end < 0)
+                    end = buffer.Count;
+
+                string candidate = Encoding.UTF8.GetString(buffer.Skip(start).Take(end - start).ToArray());
+                if (candidate == value)
+                    return start;
+
+                start = end + 1;
+            }
+
+            return -1;
         }
 
         public static void ConvertCharacterData(EditorScene scene)
@@ -786,6 +1041,90 @@ namespace Diorama.Editor
             }
 
             originalScene.Metadata.MetaStrings = textureStrings;
+
+            // A GHG stores texture information in two separate tables:
+            //   - ATEM / Metadata.MetaStrings
+            //   - HGXT / TextureHeaders.Headers
+            // Keep both tables in the same slot order as the NXG_TEXTURES
+            // TextureSet.TextureHeaders vector. Updating ATEM alone leaves HGXT
+            // stale when a texture is added or removed; LCU can then hang while
+            // resolving the texture slots during loading.
+            SynchronizeTextureHeaderTable(originalScene, scene);
+        }
+
+        private static void SynchronizeTextureHeaderTable(GScene_4F originalScene, EditorScene scene)
+        {
+            NuTextureHeaders textureTable = originalScene.TextureHeaders;
+            if (textureTable == null)
+            {
+                if (scene.Textures.Count != 0)
+                {
+                    throw new InvalidOperationException(
+                        "Cannot synchronize texture slots because this GHG has no HGXT texture-header table.");
+                }
+
+                return;
+            }
+
+            List<NuTextureHeader> rebuiltHeaders = new List<NuTextureHeader>(scene.Textures.Count);
+
+            for (int i = 0; i < scene.Textures.Count; i++)
+            {
+                NuTexture source = scene.Textures[i]?.Original;
+                NuTexGenHdr sourceHeader = source?.Header;
+                if (sourceHeader == null)
+                {
+                    throw new InvalidOperationException(
+                        $"Texture slot {i} has no source texture header; refusing to write mismatched HGXT metadata.");
+                }
+
+                if (sourceHeader.Checksum == null || sourceHeader.Checksum.Length != 16)
+                {
+                    throw new InvalidOperationException(
+                        $"Texture slot {i} has an invalid 16-byte texture checksum.");
+                }
+
+                NuTextureHeader targetHeader = new NuTextureHeader
+                {
+                    Hash = sourceHeader.Checksum.ToArray(),
+                    ResourceId = sourceHeader.ResourceId,
+                    Type = sourceHeader.NutType
+                };
+
+                if (textureTable.Version < 0x0C)
+                {
+                    // In legacy HGXT versions an empty path is encoded as a zero-length
+                    // aligned buffer (null), not as a one-byte NUL string. This is how
+                    // the original LCU TPage slots are represented.
+                    targetHeader.Path = string.IsNullOrEmpty(sourceHeader.Path)
+                        ? null!
+                        : sourceHeader.Path;
+                    targetHeader.Flags = sourceHeader.Flags;
+                }
+                else
+                {
+                    targetHeader.Path = sourceHeader.Path ?? string.Empty;
+                    targetHeader.Name = sourceHeader.Name ?? string.Empty;
+
+                    if (textureTable.Version > 0x0C)
+                    {
+                        targetHeader.Level = sourceHeader.Level;
+                        targetHeader.ObjectId = sourceHeader.ObjectId ?? string.Empty;
+                        targetHeader.FixupTypeAsU8 = sourceHeader.FixupType;
+                    }
+                }
+
+                rebuiltHeaders.Add(targetHeader);
+            }
+
+            textureTable.Headers = rebuiltHeaders;
+
+            if (textureTable.Headers.Count != originalScene.Metadata.MetaStrings.Count)
+            {
+                throw new InvalidOperationException(
+                    $"Texture table mismatch: HGXT has {textureTable.Headers.Count} entries, " +
+                    $"but ATEM has {originalScene.Metadata.MetaStrings.Count} entries.");
+            }
         }
 
         public static void HandleShaders(EditorScene scene)
@@ -859,7 +1198,7 @@ namespace Diorama.Editor
                         {
                             bool emptySet = true;
                             var nuMat = eMat.Original;
-                            foreach(uint shaderHash in eMat.EnumerateShadersInSet(i))
+                            foreach (uint shaderHash in eMat.EnumerateShadersInSet(i))
                             {
                                 emptySet = false;
                                 if (!fileShaderHashes.Contains(shaderHash))

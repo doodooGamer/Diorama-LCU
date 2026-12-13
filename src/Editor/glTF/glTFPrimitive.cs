@@ -40,6 +40,9 @@ namespace Diorama.Editor.glTF
         public Vertex GetAsVertex(int index)
         {
             Vertex vertex = new Vertex();
+            // White is the neutral multiplier for materials whose glTF primitive has
+            // no COLOR_0 accessor but whose target vertex layout contains that stream.
+            vertex.ColorSet0 = Vector4.One;
             vertex.Position = Positions[index];
             if (Normals != null)
                 vertex.Normal = Normals[index];

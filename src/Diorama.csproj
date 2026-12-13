@@ -45,11 +45,11 @@
 
   
   <ItemGroup>
-    <Reference Include="BrickVault">
-      <HintPath>G:\BV\BrickVault\bin\x64\Lib\net10.0\BrickVault.dll</HintPath>
-    </Reference>
+	  <Reference Include="BrickVault">
+		  <HintPath>lib\BrickVault.dll</HintPath>
+	  </Reference>
     <Reference Include="Common">
-      <HintPath>..\..\Common\bin\Release\net10.0\Common.dll</HintPath>
+      <HintPath>lib\Common.dll</HintPath>
     </Reference>
   </ItemGroup>
 

@@ -1,4 +1,4 @@
-﻿using Avalonia.Input;
+﻿﻿using Avalonia.Input;
 using Avalonia.Threading;
 using Diorama.Core;
 using Diorama.Core.Filetypes.GSC;
@@ -85,6 +85,32 @@ namespace Diorama.Rendering
 
             SaveSceneCommand = new RelayCommand<EditorScene>(async (EditorScene? sender) =>
             {
+                if (sender == null)
+                    return;
+
+                if (sender.OriginalTextures?.TextureSet?.Version == 1)
+                {
+                    var unnamedTexture = sender.Textures
+                        .Select((texture, index) => new { texture, index })
+                        .FirstOrDefault(entry =>
+                            entry.texture == null ||
+                            string.IsNullOrWhiteSpace(entry.texture.GscName));
+
+                    if (unnamedTexture != null)
+                    {
+                        var warning = new global::Diorama.MessageWindow(
+                            "Cannot save LCU scene",
+                            new[]
+                            {
+                                $"Texture slot {unnamedTexture.index} has no GHG resource name.",
+                                "Import a DDS image for the new texture before saving the GHG. This keeps the GHG metadata table synchronized with the NXG_TEXTURES entries."
+                            });
+
+                        await warning.ShowDialog(MainWindow);
+                        return;
+                    }
+                }
+
                 string path = sender.OriginalScene.Path;
 
                 bool hasPath = !string.IsNullOrEmpty(path);
@@ -152,7 +178,9 @@ namespace Diorama.Rendering
             {
                 if (sender != null)
                 {
-                    EditTexturesViewModel editTexturesVm = new EditTexturesViewModel(sender.Textures);
+                    EditTexturesViewModel editTexturesVm = new EditTexturesViewModel(
+                        sender.Textures,
+                        sender.OriginalTextures?.TextureSet?.Version ?? 0);
 
                     var modal = new EditTexturesWindow(editTexturesVm);
 
@@ -162,7 +190,58 @@ namespace Diorama.Rendering
 
             SaveTexturesCommand = new RelayCommand<EditorScene>(async (EditorScene? sender) =>
             {
-                string path = sender.OriginalTextures.Path;
+                if (sender == null || sender.OriginalTextures?.TextureSet == null)
+                    return;
+
+                var nxg_textures = sender.OriginalTextures;
+
+                // LCU TextureSet v1 distinguishes embedded DDS images from external
+                // TPage resources by Header.Path / ResourceId. A newly added slot
+                // with an empty Path and ResourceId == 0 is not a valid texture entry.
+                // Also ensure every embedded entry actually has a DDS payload; this
+                // prevents silently writing a header with the image bytes omitted.
+                if (nxg_textures.TextureSet.Version == 1)
+                {
+                    var invalidTexture = sender.Textures
+                        .Select((texture, index) => new { texture, index })
+                        .FirstOrDefault(entry =>
+                        {
+                            var original = entry.texture?.Original;
+                            var header = original?.Header;
+
+                            if (original == null || header == null)
+                                return true;
+
+                            bool externalTPage =
+                                header.ResourceId > 0 &&
+                                string.IsNullOrWhiteSpace(header.Path);
+
+                            if (externalTPage)
+                                return false;
+
+                            return string.IsNullOrWhiteSpace(header.Path) ||
+                                original.ImageHeader == null ||
+                                original.ImageHeader.Length == 0 ||
+                                original.Data == null ||
+                                original.Data.Length == 0;
+                        });
+
+                    if (invalidTexture != null)
+                    {
+                        var warning = new global::Diorama.MessageWindow(
+                            "Cannot save LCU texture archive",
+                            new[]
+                            {
+                                $"Texture slot {invalidTexture.index} has no valid embedded DDS payload.",
+                                "For LCU TextureSet version 1, import a DDS image for this slot before saving. External TPage slots must keep an empty Path and a positive ResourceId."
+                            });
+
+                        await warning.ShowDialog(MainWindow);
+                        return;
+                    }
+                }
+
+                string path = nxg_textures.Path;
 
                 bool hasPath = !string.IsNullOrEmpty(path);
                 string extension = hasPath ? Path.GetExtension(path) : "nxg_textures";
@@ -175,8 +254,6 @@ namespace Diorama.Rendering
 
                     sender.OriginalTextures.Path = outputPath;
                 }
-
-                var nxg_textures = sender.OriginalTextures;
 
                 int newTextureCount = sender.Textures.Count;
 

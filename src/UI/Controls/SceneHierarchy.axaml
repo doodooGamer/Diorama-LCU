@@ -49,12 +49,20 @@
               <TextBlock Text="{Binding DisplayName}"/>
             </TreeDataTemplate>
             <TreeDataTemplate DataType="editor:EditorSceneObject" ItemsSource="{Binding Children}">
-              <TextBlock Text="{Binding DisplayName}"/>
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <CheckBox IsChecked="{Binding IsActive, Mode=TwoWay}"
+                          VerticalAlignment="Center"
+                          ToolTip.Tip="Show or hide this scene object in the viewport"/>
+                <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center"/>
+              </StackPanel>
             </TreeDataTemplate>
             <TreeDataTemplate DataType="editor:EditorLodGroup" ItemsSource="{Binding Children}">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="{Binding Name}" TextDecorations="Underline" VerticalAlignment="Center" Width="150" IsVisible="{Binding IsActive}"/>
-                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" Width="150" IsVisible="{Binding !IsActive}"/>
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <CheckBox IsChecked="{Binding IsVisible, Mode=TwoWay}"
+                          VerticalAlignment="Center"
+                          ToolTip.Tip="Show or hide this LOD in the viewport"/>
+                <TextBlock Text="{Binding Name}" TextDecorations="Underline" VerticalAlignment="Center" Width="125" IsVisible="{Binding IsActive}"/>
+                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" Width="125" IsVisible="{Binding !IsActive}"/>
                 <TextBox Text="{Binding FadeDistance}" VerticalAlignment="Center" ToolTip.Tip="This can, and likely will, be overridden if this is used as an attachment/in animations. Cannot currently be saved back to the GSC."/>
               </StackPanel>
             </TreeDataTemplate>

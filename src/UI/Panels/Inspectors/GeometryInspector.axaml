@@ -34,11 +34,13 @@
                   Value="{Binding Scale, Mode=TwoWay}"
                   InputLabel="Scale" IsEnabled="{Binding CanEditTransform}"/>
 
-              <StackPanel Orientation="Horizontal">
-                <Button Content="Replace mesh" x:Name="ReplaceMesh"/>
-                <Button Content="Export mesh" x:Name="ExportMesh"/>
+              <WrapPanel Orientation="Horizontal">
+                <Button Content="Replace mesh" x:Name="ReplaceMesh" Margin="0,0,4,4"/>
+                <Button Content="Add part" x:Name="AddMeshPart" ToolTip.Tip="Import an OBJ/glTF as a new part using the selected part's material and transform" Margin="0,0,4,4"/>
+                <Button Content="Delete part" x:Name="DeleteMeshPart" ToolTip.Tip="Remove the selected part from this scene object" Margin="0,0,4,4"/>
+                <Button Content="Export mesh" x:Name="ExportMesh" Margin="0,0,4,4"/>
                 <Button Content="DEBUG" x:Name="DebugMesh" />
-              </StackPanel>
+              </WrapPanel>
             </StackPanel>
 
           </TabItem>

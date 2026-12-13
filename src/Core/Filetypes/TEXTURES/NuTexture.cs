@@ -1,4 +1,4 @@
-﻿using Avalonia.Input;
+﻿﻿using Avalonia.Input;
 using Diorama.Core.Filetypes.GSC.Components;
 using OpenTK.Graphics.OpenGL4;
 using System;
@@ -138,7 +138,7 @@ namespace Diorama.Core.Filetypes.TEXTURES
             int additionalDataSize = 0;
             if (HasVolume)
             {
-                additionalDataSize = file.ReadInt(true); 
+                additionalDataSize = file.ReadInt(true);
                 if (additionalDataSize % 4 != 0)
                 {
                     Console.WriteLine("Unexpected cubemap size!!!");
@@ -150,13 +150,45 @@ namespace Diorama.Core.Filetypes.TEXTURES
             return 4 + HeaderSize + totalDataSize + additionalDataSize;
         }
 
+        // LCU legacy NXG_TEXTURES v1 embedded DDS headers use a proprietary
+        // signature in DDS_HEADER.dwCaps4. The original LCU textures contain
+        // the little-endian bytes "NU2T" at offset 120 in the DDS header.
+        // Standard DDS files normally leave this field zero.
+        public void ApplyLegacyLcuDdsSignature()
+        {
+            const uint LegacyLcuCaps4 = 0x5432554E; // "NU2T" when written little-endian
+
+            if (ImageHeader == null || ImageHeader.Length < 124)
+            {
+                throw new System.IO.InvalidDataException(
+                    "Cannot apply the LCU DDS signature because the imported DDS header is incomplete.");
+            }
+
+            // Match the values observed in the original LCU v1 embedded DDS images.
+            Discriminator1 = 0;
+            Discriminator2 = LegacyLcuCaps4;
+
+            // ImageHeader includes the four-byte "DDS " magic; caps3/caps4 are
+            // therefore at offsets 116 and 120 in this array as well.
+            Array.Clear(ImageHeader, 116, 4);
+            ImageHeader[120] = (byte)'N';
+            ImageHeader[121] = (byte)'U';
+            ImageHeader[122] = (byte)'2';
+            ImageHeader[123] = (byte)'T';
+        }
+
         public static NuTexture Load(RawFile file, NuTexGenHdr header)
         {
-            SchemaSerializer schema = new SchemaSerializer(file, false);
+            // This overload loads a standalone DDS file selected by the user.
+            // It is not a GSC schema block, so NuTexture.Handle(schema, 0)
+            // does not invoke Calculate() and leaves FourCC, dimensions,
+            // mip count, image header, and pixel data uninitialized.
+            NuTexture texture = new NuTexture
+            {
+                Header = header
+            };
 
-            NuTexture texture = new NuTexture();
-            texture.Header = header;
-            texture.Handle(schema, 0);
+            texture.Calculate(file);
             header.Level = (uint)texture.MipCount;
             return texture;
         }
@@ -173,8 +205,39 @@ namespace Diorama.Core.Filetypes.TEXTURES
         {
             if (schema.Writing)
             {
-                if (!string.IsNullOrEmpty(Header.Name))
+                // A legacy LCU v1 image with no Path and no external ResourceId
+                // cannot carry an embedded DDS payload: the reader uses the same
+                // fields to decide whether to consume image bytes. Fail explicitly
+                // rather than silently dropping a newly imported DDS image.
+                if (parentVersion == 1 &&
+                    string.IsNullOrWhiteSpace(Header.Path) &&
+                    Header.ResourceId <= 0 &&
+                    Data != null &&
+                    Data.Length > 0)
                 {
+                    throw new System.IO.InvalidDataException(
+                        $"Texture '{Header.Name}' has DDS image data but no legacy .nut Path. " +
+                        "Assign a non-empty Path before saving the LCU texture archive.");
+                }
+
+                // Match the same version-dependent payload test used by the reader.
+                // Older texture sets (version 1) serialize Path, not Name. NuTexGenHdr.Name
+                // therefore remains at its default value ("UnnamedImage") even when the
+                // texture has no embedded image payload. Checking Name alone attempts to
+                // write a null ImageHeader and causes a NullReferenceException.
+                bool hasImagePayload =
+                    (parentVersion > 1 && !string.IsNullOrEmpty(Header.Name)) ||
+                    (parentVersion == 1 && !string.IsNullOrEmpty(Header.Path));
+
+                if (hasImagePayload)
+                {
+                    if (ImageHeader == null || Data == null)
+                    {
+                        throw new System.IO.InvalidDataException(
+                            $"Texture '{Header.Name}' (path '{Header.Path}') is marked as containing image data, " +
+                            "but its image header or pixel data was not loaded. Reopen the texture source or replace the texture before saving.");
+                    }
+
                     schema.HandleArray(ref ImageHeader, ImageHeader.Length);
                     schema.HandleArray(ref Data, Data.Length);
                 }

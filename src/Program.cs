@@ -1,4 +1,5 @@
 ﻿global using Common;
+global using RawFile = Common.RawFile;
 using Avalonia;
 using Avalonia.Controls.Documents;
 using Avalonia.OpenGL;

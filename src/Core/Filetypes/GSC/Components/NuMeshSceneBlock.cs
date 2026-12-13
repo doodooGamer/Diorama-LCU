@@ -389,6 +389,16 @@ namespace Diorama.Core.Filetypes.GSC.Components
                     file.WriteUInt(mesh.DepthIndicesOffset, true);
                     file.WriteUInt(mesh.DepthIndicesBase2, true);
                 }
+
+                // For legacy HSEM versions (< 0xad), Read() adds the mesh to
+                // the serialization reference table after reading the complete
+                // mesh (see the matching block near the end of Read()). Keep
+                // the writer's reference table in exactly the same order so
+                // subsequent shared vertex-buffer references resolve correctly.
+                if (Version < 0xad)
+                {
+                    ctx.AddReference(mesh);
+                }
             }
         }
 

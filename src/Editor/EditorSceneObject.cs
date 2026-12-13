@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls;
+using Avalonia.Controls;
 using Diorama.Core.Filetypes.GSC.Components;
 using Diorama.Rendering;
 using Diorama.Rendering.Shaders;
@@ -102,10 +102,18 @@ namespace Diorama.Editor
             }
         }
 
-        public IEnumerable<IHierarchySelectable>? Children =>
-            UseLodGroups
-                ? Lods
-                : ClipObject?.Elements?.Cast<IHierarchySelectable>();
+        public IEnumerable<IHierarchySelectable>? Children
+        {
+            get
+            {
+                if (UseLodGroups)
+                    return Lods;
+
+                // Return the ObservableCollection itself rather than a LINQ Cast
+                // iterator, so the hierarchy receives collection-change events.
+                return ClipObject?.Elements;
+            }
+        }
 
         public bool UseLodGroups { get; set; }
 
@@ -117,7 +125,22 @@ namespace Diorama.Editor
 
         public Vector4 BoundsExtentsAndRadius { get; set; }
 
-        public bool IsActive = true;
+        private bool isActive = true;
+
+        /// <summary>
+        /// Controls whether this scene object is drawn in the viewport.
+        /// This is an editor-only visibility flag and is not written to the GSC/GHG.
+        /// </summary>
+        public bool IsActive
+        {
+            get => isActive;
+            set
+            {
+                if (isActive == value) return;
+                isActive = value;
+                OnPropertyChanged();
+            }
+        }
 
         public bool DebugDraw = false;
 
@@ -138,18 +161,27 @@ namespace Diorama.Editor
             if (UseLodGroups)
             {
                 int result = -1;
+                float distance = Vector3.Distance(BoundsCenterAndDistSqrd.Xyz, cameraPos);
 
+                // Keep the normal distance-based LOD selection, but skip LODs the
+                // user has hidden in the hierarchy. If the preferred LOD is hidden,
+                // the next eligible visible LOD is used instead.
                 for (int i = 0; i < Lods.Length; i++)
                 {
-                    if (Vector3.Distance(BoundsCenterAndDistSqrd.Xyz, cameraPos) > Lods[i].FadeDistance && result == -1)
-                    {
+                    var lod = Lods[i];
+                    if (lod == null)
+                        continue;
+
+                    if (result == -1 && lod.IsVisible && distance > lod.FadeDistance)
                         result = i;
-                        Lods[i].IsActive = true;
-                    }
-                    else
-                    {
-                        Lods[i].IsActive = false;
-                    }
+                }
+
+                // IsActive remains the runtime indicator for the LOD currently
+                // selected by distance; IsVisible is the user's persistent UI toggle.
+                for (int i = 0; i < Lods.Length; i++)
+                {
+                    if (Lods[i] != null)
+                        Lods[i].IsActive = i == result;
                 }
 
                 if (result == -1) return null;

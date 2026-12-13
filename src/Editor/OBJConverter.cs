@@ -43,7 +43,9 @@ namespace Diorama.Editor
                     positions.Add(new Vector3(ParseFloat(split[1]), ParseFloat(split[2]), ParseFloat(split[3])));
                     if (split.Length >= 7)
                     {
-                        colors.Add(new Vector3(ParseFloat(split[6]), ParseFloat(split[5]), ParseFloat(split[4])));
+                        // Wavefront OBJ vertex colours are standard RGB. VertexList.WriteVertex
+                        // performs Diorama's engine-specific red/blue swap when writing the GHG stream.
+                        colors.Add(new Vector3(ParseFloat(split[4]), ParseFloat(split[5]), ParseFloat(split[6])));
                         hasVertexColours = true;
                     }
                     else
@@ -218,7 +220,8 @@ namespace Diorama.Editor
 
             foreach (var v in vertices)
             {
-                lines.Add($"v {v.Position.X} {v.Position.Y} {v.Position.Z} {v.ColorSet0.X} {v.ColorSet0.Y} {v.ColorSet0.Z}");
+                // The raw GHG vertex colour stream is BGR; export standard Wavefront OBJ RGB.
+                lines.Add($"v {v.Position.X} {v.Position.Y} {v.Position.Z} {v.ColorSet0.Z} {v.ColorSet0.Y} {v.ColorSet0.X}");
                 lines.Add($"vt {v.UVSet01.X} {v.UVSet01.Y}");
                 lines.Add($"vn {v.Normal.X} {v.Normal.Y} {v.Normal.Z}");
                 //lines.Add($"vn {v.Tangent.X} {v.Tangent.Y} {v.Tangent.Z}");

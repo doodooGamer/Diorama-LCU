@@ -13,13 +13,16 @@ The tool is still under development, but it already has some features implemente
 - Change the primary material colour
 - Toggle on/off lightmaps
 
+## New Features and Fixes
+
+- Add and Delete meshes
+- Hide and Unhide meshes
+- Independent materials and texture slots when adding new meshes
+- GHG´s are editable too now without any problems
+
+- fixed crashing after making changes for LCU
+- fixed the texture bug for LCU
+
 ## Supported Games
 
-- LEGO Batman 3
-- LEGO Dimensions
-- LEGO Marvel's Avengers
-- LEGO Worlds
-- LEGO Star Wars: The Force Awakens
-- LEGO Ninjago
-- LEGO Marvel Super Heroes 2
-- LEGO DC Super-Villains
+- LEGO City Undercover

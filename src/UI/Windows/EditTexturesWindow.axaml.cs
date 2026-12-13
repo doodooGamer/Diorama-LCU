@@ -1,9 +1,12 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using Diorama.Core.Filetypes.GSC.Components;
 using Diorama.Core.Filetypes.TEXTURES;
 using Diorama.Rendering;
@@ -48,7 +51,39 @@ public partial class EditTexturesWindow : ModalWindow
 
             NuTexture texture = NuTexture.Load(filePath, vm.Texture.Original.Header);
 
+            // Standard DDS files leave DDS_HEADER.dwCaps4 empty. LCU legacy
+            // NXG_TEXTURES v1 images require the original "NU2T" caps4 signature.
+            // Apply it to both the parsed fields and the bytes that will be written.
+            if (vm.TextureSetVersion == 1)
+            {
+                texture.ApplyLegacyLcuDdsSignature();
+            }
+
+            // LCU's legacy TextureSet version 1 stores embedded DDS payloads only
+            // when the texture header has a non-empty Path. A newly added slot has
+            // an empty Path by default, so without assigning a stable .nut name the
+            // writer silently omits the imported DDS bytes. ResourceId must also be
+            // cleared when replacing an external TPage slot with an embedded DDS.
+            if (vm.TextureSetVersion == 1 && string.IsNullOrWhiteSpace(texture.Header.Path))
+            {
+                texture.Header.Path = CreateUniqueLegacyTexturePath(vm, filePath);
+                texture.Header.ResourceId = 0;
+            }
+
             var tex = vm.Texture;
+
+            if (vm.TextureSetVersion == 1 && !string.IsNullOrWhiteSpace(texture.Header.Path))
+            {
+                // In version 1, Header.Name is not serialized. GscName is the GHG
+                // metadata string, so preserve the real legacy path instead of the
+                // default "UnnamedImage" value.
+                tex.GscName = texture.Header.Path;
+                if (string.IsNullOrWhiteSpace(texture.Header.Name) ||
+                    texture.Header.Name == NuTexGenHdr.DefaultName)
+                {
+                    texture.Header.Name = Path.GetFileNameWithoutExtension(texture.Header.Path);
+                }
+            }
 
             int slot = TexturePicker.GetSlot(vm.Texture);
 
@@ -63,6 +98,41 @@ public partial class EditTexturesWindow : ModalWindow
                 //TexturePicker.RefreshTexture(vm.Texture);
             });
         }
+    }
+
+    private static string CreateUniqueLegacyTexturePath(EditTexturesViewModel vm, string ddsFilePath)
+    {
+        string baseName = Path.GetFileNameWithoutExtension(ddsFilePath);
+        char[] safeChars = baseName
+            .Select(c => char.IsLetterOrDigit(c) || c == '_' || c == '-'
+                ? char.ToLowerInvariant(c)
+                : '_')
+            .ToArray();
+
+        baseName = new string(safeChars).Trim('_');
+        if (string.IsNullOrWhiteSpace(baseName))
+            baseName = "diorama_texture";
+
+        HashSet<string> existingPaths = new(StringComparer.OrdinalIgnoreCase);
+        foreach (RenderTexture item in vm.Textures)
+        {
+            if (item == null || item == vm.Texture)
+                continue;
+
+            string existingPath = item.Original?.Header?.Path ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(existingPath))
+                existingPaths.Add(existingPath.Replace('\\', '/'));
+
+            if (!string.IsNullOrWhiteSpace(item.GscName))
+                existingPaths.Add(item.GscName.Replace('\\', '/'));
+        }
+
+        string candidate = $"project_kestrel/kestrel_images_nut/diorama_added/{baseName}.nut";
+        int suffix = 2;
+        while (existingPaths.Contains(candidate))
+            candidate = $"project_kestrel/kestrel_images_nut/diorama_added/{baseName}_{suffix++}.nut";
+
+        return candidate;
     }
 
     private void AddNewTexture_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -80,6 +150,12 @@ public partial class EditTexturesWindow : ModalWindow
             };
 
             RenderTexture newTexture = RenderTexture.FromNuTexture(tex);
+            if (vm.TextureSetVersion == 1)
+            {
+                // The legacy name is assigned when the user imports its DDS.
+                // Do not let the default "UnnamedImage" be written to GHG metadata.
+                newTexture.GscName = string.Empty;
+            }
 
             Dispatcher.UIThread.Post(() =>
             {

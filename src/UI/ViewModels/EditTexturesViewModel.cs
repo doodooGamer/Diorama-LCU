@@ -1,4 +1,4 @@
-﻿using Diorama.Editor;
+﻿﻿using Diorama.Editor;
 using Diorama.Rendering;
 using System;
 using System.Collections.Generic;
@@ -31,9 +31,12 @@ namespace Diorama.UI.ViewModels
 
         
 
-        public EditTexturesViewModel(ObservableCollection<RenderTexture> textures)
+        public uint TextureSetVersion { get; }
+
+        public EditTexturesViewModel(ObservableCollection<RenderTexture> textures, uint textureSetVersion = 0)
         {
             Textures = textures;
+            TextureSetVersion = textureSetVersion;
         }
     }
 }

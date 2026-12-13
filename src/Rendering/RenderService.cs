@@ -24,7 +24,7 @@ namespace Diorama.Rendering
         private Thread? thread;
         private bool running;
         private IntPtr context;
-        
+
         public void Register(RenderSurface surface)
         {
             if (context == IntPtr.Zero)
@@ -102,6 +102,18 @@ namespace Diorama.Rendering
 
             while (running)
             {
+                // Queued actions can create or update OpenGL resources (for example,
+                // RenderTexture.Reload when replacing a DDS image). The old loop ran
+                // these actions before making the shared OpenGL context current, so
+                // GL calls silently failed and the white placeholder texture remained.
+                // Make the context current on a live surface before draining the queue.
+                if (surfaces.Count > 0)
+                {
+                    RenderSurface contextSurface = surfaces[0];
+                    if (contextSurface.Host.Hdc != IntPtr.Zero)
+                        Win32.wglMakeCurrent(contextSurface.Host.Hdc, context);
+                }
+
                 while (_glQueue.TryDequeue(out var action))
                     action();
 
